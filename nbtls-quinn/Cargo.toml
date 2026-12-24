@@ -1,0 +1,25 @@
+[package]
+name = "nbtls-quinn"
+version = "0.1.0"
+edition = "2021"
+description = "quinn crypto provider on nbtls (OpenSSL >= 3.5 QUIC TLS): quinn's crypto traits, glue only"
+license = "MIT"
+publish = false
+
+[dependencies]
+nbtls = { path = "../nbtls-rs", features = ["quic"] }
+quinn-proto = { version = "0.11", default-features = false }
+openssl = "0.10"
+bytes = "1"
+
+[dev-dependencies]
+# rustls-aws-lc-rs: quinn's own rustls provider as the independent peer of the
+# interop tests (test builds only; the library uses no rustls, no aws-lc, no ring)
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
+libc = "0.2"
+# examples/quic_probe (an h3 GET)
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
+http = "1"

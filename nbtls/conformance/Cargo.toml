@@ -1,0 +1,16 @@
+[package]
+name = "nbtls-conformance"
+version = "0.1.0"
+edition = "2021"
+description = "Black-box verification for nbtls (C ABI) and checks of its OpenSSL assumptions"
+license = "BSD-2-Clause"
+publish = false
+build = "build.rs"
+
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+openssl = "0.10"
+openssl-sys = "0.9"
+foreign-types = "0.3"

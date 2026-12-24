@@ -1,0 +1,9 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: nbtls
+Description: Non-blocking TLS over a socket fd (OpenSSL socket BIO, FreeBSD kernel TLS), C ABI
+Version: 0.1.0
+Libs: -L${libdir} -lnbtls -lssl -lcrypto
+Cflags: -I${includedir}

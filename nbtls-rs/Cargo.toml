@@ -1,0 +1,25 @@
+[package]
+name = "nbtls"
+version = "0.1.0"
+edition = "2021"
+description = "Rust binding for nbtls, a non-blocking TLS I/O engine over a socket fd (OpenSSL socket BIO, FreeBSD KTLS)"
+license = "MIT"
+readme = "README.md"
+keywords = ["tls", "ktls", "freebsd", "openssl", "tokio"]
+categories = ["network-programming", "cryptography", "api-bindings"]
+publish = false
+build = "build.rs"
+
+[features]
+# QUIC TLS + packet protection (nbtls built with -Dquic, OpenSSL >= 3.5)
+quic = []
+
+[dependencies]
+libc = "0.2"
+openssl = "0.10"
+foreign-types = "0.3"
+tokio = { version = "1", features = ["net", "io-util"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["net", "io-util", "rt-multi-thread", "macros", "time", "sync"] }
+static_assertions = "1"
