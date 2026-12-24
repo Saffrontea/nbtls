@@ -76,12 +76,19 @@ const int NBTLS_SYS_NID_X25519 = NID_X25519,
           NBTLS_SYS_NID_ffdhe8192 = NID_ffdhe8192,
           NBTLS_SYS_NID_brainpoolP256r1 = NID_brainpoolP256r1,
           NBTLS_SYS_NID_brainpoolP384r1 = NID_brainpoolP384r1,
-          NBTLS_SYS_NID_brainpoolP512r1 = NID_brainpoolP512r1,
-          NBTLS_SYS_NID_brainpoolP256r1tls13 = NID_brainpoolP256r1tls13,
+          NBTLS_SYS_NID_brainpoolP512r1 = NID_brainpoolP512r1;
+#ifdef NID_brainpoolP256r1tls13
+const int NBTLS_SYS_NID_brainpoolP256r1tls13 = NID_brainpoolP256r1tls13,
           NBTLS_SYS_NID_brainpoolP384r1tls13 = NID_brainpoolP384r1tls13,
           NBTLS_SYS_NID_brainpoolP512r1tls13 = NID_brainpoolP512r1tls13;
+#else
+/* before OpenSSL 3.2: no TLS 1.3 brainpool groups; -1 is never a negotiated group (G1) */
+const int NBTLS_SYS_NID_brainpoolP256r1tls13 = -1, NBTLS_SYS_NID_brainpoolP384r1tls13 = -1,
+          NBTLS_SYS_NID_brainpoolP512r1tls13 = -1;
+#endif
 const int NBTLS_SYS_SSL3_RT_HANDSHAKE = SSL3_RT_HANDSHAKE, NBTLS_SYS_SSL3_MT_SERVER_HELLO = SSL3_MT_SERVER_HELLO;
-#if defined(BIO_get_ktls_send) && defined(BIO_get_ktls_recv)
+/* without KTLS, OpenSSL defines BIO_get_ktls_send(b) as (0) */
+#if defined(BIO_get_ktls_send) && defined(BIO_get_ktls_recv) && !defined(OPENSSL_NO_KTLS)
 int nbtls_sys_ssl_ktls_send(nbtls_sys_ssl *s) { return BIO_get_ktls_send(SSL_get_wbio(S(s))) != 0; }
 int nbtls_sys_ssl_ktls_recv(nbtls_sys_ssl *s) { return BIO_get_ktls_recv(SSL_get_rbio(S(s))) != 0; }
 #else

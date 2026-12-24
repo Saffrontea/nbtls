@@ -115,6 +115,10 @@ States: `NEW → HANDSHAKING → ESTABLISHED → {READ_CLOSED, WRITE_CLOSED} →
     writes the spill and returns `NBTLS_OK` with the count of that record once it is out. So a write is
     reported `NBTLS_OK` only when its bytes have been handed to the transport, as with the socket BIO.
   - `nbtls_read` first writes the spill as far as the socket takes it (errors show on the next write).
+    If OpenSSL then asks for more input while bytes are still held (e.g. the answer to a post-handshake
+    CertificateRequest, written inside `SSL_read`), `nbtls_read` writes the spill once more and, if that
+    write says `EAGAIN`, returns `NBTLS_WANT_WRITE` instead of `NBTLS_WANT_READ` (S5, S10): the peer may
+    send nothing until it has those bytes, so waiting for readability could block both sides forever.
   - `nbtls_shutdown`: close_notify goes into the spill; `NBTLS_WANT_WRITE` until the spill is empty.
   - Allocation failure when installing it: `nbtls_handshake` returns `NBTLS_ERROR` (session FAILED).
   TLS 1.2 sessions and KTLS-TX sessions keep the socket BIO. (TLS 1.2 renegotiation while a write is

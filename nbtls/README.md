@@ -54,7 +54,9 @@ kernel** (loopback, epair) — FreeBSD PR 296498, fixed by commit 815976ee1412 (
 
 ## Build and install
 
-Requirements: Zig 0.16, OpenSSL 3 (FreeBSD base OpenSSL is fine), a C compiler (`zig cc` is enough).
+Requirements: Zig 0.16, OpenSSL ≥ 3.0, with or without KTLS (FreeBSD base OpenSSL is fine; the QUIC part,
+`-Dquic`, needs ≥ 3.5), a C compiler (`zig cc` is enough). Tests run on 3.5; against 3.0.13 (with and
+without KTLS) the library is compile-checked only.
 
 ```sh
 zig build --release=safe --prefix /usr/local   # lib/libnbtls.a, include/nbtls.h, lib/pkgconfig/nbtls.pc

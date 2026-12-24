@@ -1098,6 +1098,69 @@ fn w2_one_answer_at_a_time() {
     }
 }
 
+extern "C" fn answer_inside_read() {
+    let (cert, _, cv, fin) = states();
+    assert_eq!(wr(14_788, cert), 1);
+    assert_eq!(wr(4_657, cv), 1);
+    assert_eq!(wr(74, fin), 1);
+}
+
+/// W1 / S10: an `nbtls_read` whose SSL_read leaves bytes in the spill (here
+/// the answer to a post-handshake CertificateRequest, written inside it, A17)
+/// returns NBTLS_WANT_WRITE while the socket refuses them, not NBTLS_WANT_READ:
+/// the peer waits for the answer and sends nothing, so a caller waiting for
+/// readability would wait forever. Once they are out, WANT_READ again.
+#[test]
+fn w1_read_with_held_bytes_wants_write() {
+    let want_read = || unsafe {
+        nbtls_model_push(K_READ, 0, 0, NBTLS_SYS_SSL_ERROR_WANT_READ, 0, 0, 0);
+    };
+    let read = |z: &Session| {
+        let mut b = [0u8; 16];
+        let mut n = 0usize;
+        unsafe { nbtls_read(z.0, b.as_mut_ptr(), b.len(), &mut n) }
+    };
+    unsafe {
+        // the answer is written inside SSL_read, socket full
+        let z = spill_session();
+        nbtls_model_set_fd_room(0);
+        nbtls_model_set_reenter(Some(answer_inside_read));
+        want_read();
+        assert_eq!(read(&z), NBTLS_WANT_WRITE, "answer held");
+        // still full: the retry tries again (one write(2), EAGAIN)
+        want_read();
+        let out = nbtls_model_fd_out();
+        assert_eq!(read(&z), NBTLS_WANT_WRITE, "still held");
+        assert_eq!(nbtls_model_fd_out(), out);
+        // part of it goes out, the rest is still refused
+        nbtls_model_set_fd_room(10_000);
+        want_read();
+        assert_eq!(read(&z), NBTLS_WANT_WRITE, "partly out");
+        // all of it goes out
+        nbtls_model_set_fd_room(usize::MAX);
+        want_read();
+        assert_eq!(read(&z), NBTLS_WANT_READ, "answer out");
+        assert_eq!(nbtls_model_fd_out(), 14_788 + 4_657 + 74);
+        assert_eq!(nbtls_model_fd_mismatch(), 0);
+        drop(z);
+        // held bytes that leave while SSL_read runs: WANT_READ
+        let z = spill_session();
+        nbtls_model_set_fd_room(0);
+        answer_inside_read();
+        nbtls_model_set_fd_room(usize::MAX);
+        want_read();
+        assert_eq!(read(&z), NBTLS_WANT_READ, "flushed first");
+        drop(z);
+        // data comes first: OK, the held bytes do not change it
+        let _z = spill_session();
+        nbtls_model_set_fd_room(0);
+        nbtls_model_set_reenter(Some(answer_inside_read));
+        nbtls_model_push(K_READ, 1, 5, 0, 0, 0, 0);
+        assert_eq!(read(&_z), NBTLS_OK);
+        assert_eq!(nbtls_model_unexpected(), 0);
+    }
+}
+
 /// W2a: the FIFO keeps every byte, in order, exactly once, across chunk
 /// boundaries and partial socket writes (lengths around 16 KiB).
 #[test]

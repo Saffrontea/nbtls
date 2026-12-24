@@ -1979,6 +1979,84 @@ extern "C" {
     fn SSL_verify_client_post_handshake(ssl: *mut ffi::SSL) -> libc::c_int;
 }
 
+/// A TLS 1.3 nbtls client that allows post-handshake auth, presenting `chain`
+/// (`split` > 0: SSL_set_split_send_fragment), and the peer's socket.
+fn pha_client(chain: &Chain, split: i64) -> (Nb, TcpStream) {
+    let (zs, ps) = tcp_pair();
+    zs.set_nonblocking(true).unwrap();
+    let mut cb = openssl::ssl::SslContext::builder(openssl::ssl::SslMethod::tls_client()).unwrap();
+    cb.set_verify(openssl::ssl::SslVerifyMode::NONE);
+    cb.set_min_proto_version(Some(openssl::ssl::SslVersion::TLS1_3))
+        .unwrap();
+    chain.install(&mut cb);
+    let ssl = Ssl::new(&cb.build()).unwrap();
+    unsafe { SSL_set_post_handshake_auth(ssl.as_ptr(), 1) };
+    if split > 0 {
+        assert_eq!(
+            unsafe {
+                ffi::SSL_ctrl(
+                    ssl.as_ptr(),
+                    125, /* SET_SPLIT_SEND_FRAGMENT */
+                    split as libc::c_long,
+                    std::ptr::null_mut(),
+                )
+            },
+            1
+        );
+    }
+    let s = unsafe { nbtls_new(ssl.as_ptr().cast(), zs.as_raw_fd(), NBTLS_ROLE_CLIENT, 0) };
+    assert!(!s.is_null());
+    let z = Nb {
+        s,
+        ssl,
+        sock: zs,
+        waiter: RefCell::new(Waiter::from_env()),
+    };
+    (z, ps)
+}
+
+const PHA_LEN: usize = 16384;
+
+/// Write `data` (PHA_LEN) until the path is full end to end (our send buffer
+/// of 8 KiB and the peer's receive buffer): WANT_WRITE and no writability for
+/// 200 ms. The last write stays pending, the rest of its record in the spill.
+/// Returns the bytes reported written.
+fn fill_path(z: &Nb, data: &[u8]) -> usize {
+    set_sndbuf(&z.sock, 8192);
+    let (mut n, mut wrote) = (0usize, 0usize);
+    loop {
+        match unsafe { nbtls_write(z.s, data.as_ptr(), data.len(), &mut n) } {
+            NBTLS_OK => wrote += n,
+            NBTLS_WANT_WRITE => {
+                let mut pfd = libc::pollfd {
+                    fd: z.fd(),
+                    events: libc::POLLOUT,
+                    revents: 0,
+                };
+                if unsafe { libc::poll(&mut pfd, 1, 200) } == 0 {
+                    return wrote;
+                }
+            }
+            o => panic!("write before block: {} {}", status_name(o), z.last_error()),
+        }
+        assert!(wrote < 4 << 20, "never blocked");
+    }
+}
+
+/// Complete the write `fill_path` left pending and shut down; returns its count.
+fn finish_pha_client(z: &Nb, data: &[u8]) -> usize {
+    let mut n = 0usize;
+    let w = z.drive(|| unsafe { nbtls_write(z.s, data.as_ptr(), data.len(), &mut n) });
+    assert_eq!(w, NBTLS_OK, "{}", z.last_error());
+    assert_eq!(
+        z.drive(|| unsafe { nbtls_shutdown(z.s) }),
+        NBTLS_OK,
+        "{}",
+        z.last_error()
+    );
+    n
+}
+
 /// W2 (post-quantum answers): nbtls client with post-handshake auth and the
 /// path full end to end (a write pending, the spill holding the rest of a
 /// record); the peer then sends CertificateRequest + "x" and does not read.
@@ -2005,37 +2083,7 @@ fn w2_pha_answer_with_full_socket() {
     ];
     for (l, c, split) in cases {
         let chain = Chain::new(l, c);
-        let (zs, ps) = tcp_pair();
-        zs.set_nonblocking(true).unwrap();
-        let mut cb =
-            openssl::ssl::SslContext::builder(openssl::ssl::SslMethod::tls_client()).unwrap();
-        cb.set_verify(openssl::ssl::SslVerifyMode::NONE);
-        cb.set_min_proto_version(Some(openssl::ssl::SslVersion::TLS1_3))
-            .unwrap();
-        chain.install(&mut cb);
-        let ssl = Ssl::new(&cb.build()).unwrap();
-        unsafe { SSL_set_post_handshake_auth(ssl.as_ptr(), 1) };
-        if split > 0 {
-            assert_eq!(
-                unsafe {
-                    ffi::SSL_ctrl(
-                        ssl.as_ptr(),
-                        125, /* SET_SPLIT_SEND_FRAGMENT */
-                        split as libc::c_long,
-                        std::ptr::null_mut(),
-                    )
-                },
-                1
-            );
-        }
-        let s = unsafe { nbtls_new(ssl.as_ptr().cast(), zs.as_raw_fd(), NBTLS_ROLE_CLIENT, 0) };
-        assert!(!s.is_null());
-        let z = Nb {
-            s,
-            ssl,
-            sock: zs,
-            waiter: RefCell::new(Waiter::from_env()),
-        };
+        let (z, ps) = pha_client(&chain, split);
 
         let (go, sent, done) = (
             Arc::new(AtomicBool::new(false)),
@@ -2083,29 +2131,9 @@ fn w2_pha_answer_with_full_socket() {
             }
         });
         assert_eq!(z.handshake(), NBTLS_OK, "{}", z.last_error());
-        set_sndbuf(&z.sock, 8192);
-        const LEN: usize = 16384;
-        let data = vec![7u8; LEN];
-        let (mut n, mut wrote) = (0usize, 0usize);
-        // fill until the path is full end to end (our send buffer and the
-        // peer's receive buffer): WANT_WRITE and no writability for 200 ms
-        loop {
-            match unsafe { nbtls_write(z.s, data.as_ptr(), LEN, &mut n) } {
-                NBTLS_OK => wrote += n,
-                NBTLS_WANT_WRITE => {
-                    let mut pfd = libc::pollfd {
-                        fd: z.fd(),
-                        events: libc::POLLOUT,
-                        revents: 0,
-                    };
-                    if unsafe { libc::poll(&mut pfd, 1, 200) } == 0 {
-                        break;
-                    }
-                }
-                o => panic!("write before block: {} {}", status_name(o), z.last_error()),
-            }
-            assert!(wrote < 4 << 20, "never blocked");
-        }
+        let data = vec![7u8; PHA_LEN];
+        let mut n = 0usize;
+        let mut wrote = fill_path(&z, &data);
         go.store(true, Ordering::SeqCst);
         while !sent.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(1));
@@ -2115,15 +2143,7 @@ fn w2_pha_answer_with_full_socket() {
         let (err, eno) = (z.last_error(), unsafe { nbtls_last_errno(z.s) });
         done.store(true, Ordering::SeqCst);
         let peer = if st == NBTLS_OK {
-            let w = z.drive(|| unsafe { nbtls_write(z.s, data.as_ptr(), LEN, &mut n) });
-            assert_eq!(w, NBTLS_OK, "{}", z.last_error());
-            wrote += n;
-            assert_eq!(
-                z.drive(|| unsafe { nbtls_shutdown(z.s) }),
-                NBTLS_OK,
-                "{}",
-                z.last_error()
-            );
+            wrote += finish_pha_client(&z, &data);
             drop(z);
             let p = t.join().unwrap();
             assert_eq!(p, Ok(wrote), "{}", chain.name());
@@ -2141,6 +2161,123 @@ fn w2_pha_answer_with_full_socket() {
             st,
             NBTLS_OK,
             "{} split {split}: {err} errno {eno}",
+            chain.name()
+        );
+    }
+}
+
+/// W1 / S10 (post-handshake auth, a peer that waits for the answer): as above,
+/// but the peer sends only the CertificateRequest and then reads, sending
+/// nothing more until the client's certificate has arrived. The answer is
+/// written inside SSL_read and stays (partly) in the spill; `nbtls_read` must
+/// then return NBTLS_WANT_WRITE, not NBTLS_WANT_READ, or both sides wait for
+/// each other (before the fix: the read never completed). Once the
+/// certificate is in, the peer sends "x"; the client reads it, finishes its
+/// write and shuts down; the peer gets every byte.
+#[test]
+fn w1_pha_answer_peer_waits() {
+    for (l, c) in [("EC", "EC"), ("ML-DSA-87", "SLH-DSA-SHA2-256f")] {
+        let chain = Chain::new(l, c);
+        let (z, ps) = pha_client(&chain, 0);
+        let (go, sent) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let (go2, sent2) = (go.clone(), sent.clone());
+        let t = std::thread::spawn(move || {
+            let mut sb =
+                openssl::ssl::SslContext::builder(openssl::ssl::SslMethod::tls_server()).unwrap();
+            Chain::new("EC", "EC").install(&mut sb);
+            let got_cert = Arc::new(AtomicBool::new(false));
+            let got_cert2 = got_cert.clone();
+            sb.set_verify_callback(
+                openssl::ssl::SslVerifyMode::PEER
+                    | openssl::ssl::SslVerifyMode::from_bits_retain(SSL_VERIFY_POST_HANDSHAKE),
+                move |_, _| {
+                    got_cert2.store(true, Ordering::SeqCst);
+                    true
+                },
+            );
+            set_max_cert_list(&mut sb, 1 << 20);
+            let mut st = SslStream::new(Ssl::new(&sb.build()).unwrap(), ps).unwrap();
+            st.accept().expect("peer handshake");
+            while !go2.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(
+                unsafe { SSL_verify_client_post_handshake(st.ssl().as_ptr()) },
+                1
+            );
+            assert_eq!(
+                unsafe { ffi::SSL_do_handshake(st.ssl().as_ptr()) },
+                1,
+                "send CertificateRequest"
+            );
+            sent2.store(true, Ordering::SeqCst);
+            // read (application data, then the answer) until the certificate
+            // is in; poll the flag between reads
+            st.get_ref()
+                .set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            let mut b = vec![0u8; 65536];
+            let mut total = 0usize;
+            let deadline = std::time::Instant::now() + T + Duration::from_secs(5);
+            while !got_cert.load(Ordering::SeqCst) {
+                if std::time::Instant::now() > deadline {
+                    return Err(format!("no certificate after {total} B"));
+                }
+                match st.read(&mut b) {
+                    Ok(0) => return Err(format!("EOF before the certificate, after {total} B")),
+                    Ok(n) => total += n,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            || e.kind() == std::io::ErrorKind::TimedOut => {}
+                    Err(e) => return Err(format!("after {total}: {e}")),
+                }
+            }
+            st.get_ref().set_read_timeout(None).unwrap();
+            st.write_all(b"x").unwrap();
+            loop {
+                match st.read(&mut b) {
+                    Ok(0) => break Ok(total),
+                    Ok(n) => total += n,
+                    Err(e) => break Err(format!("after {total}: {e}")),
+                }
+            }
+        });
+        assert_eq!(z.handshake(), NBTLS_OK, "{}", z.last_error());
+        let data = vec![7u8; PHA_LEN];
+        let mut wrote = fill_path(&z, &data);
+        go.store(true, Ordering::SeqCst);
+        while !sent.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (mut b, mut n) = ([0u8; 16], 0usize);
+        let mut wants = (0usize, 0usize);
+        let st = z.drive(|| {
+            let st = unsafe { nbtls_read(z.s, b.as_mut_ptr(), b.len(), &mut n) };
+            match st {
+                NBTLS_WANT_READ => wants.0 += 1,
+                NBTLS_WANT_WRITE => wants.1 += 1,
+                _ => {}
+            }
+            st
+        });
+        assert_eq!(st, NBTLS_OK, "{}: {}", chain.name(), z.last_error());
+        assert_eq!(&b[..n], b"x");
+        wrote += finish_pha_client(&z, &data);
+        drop(z);
+        let p = t.join().unwrap();
+        println!(
+            "W1 PHA peer waits {:<28}: filled {wrote} B, read WANT_READ x{} WANT_WRITE x{} | peer {p:?}",
+            chain.name(),
+            wants.0,
+            wants.1
+        );
+        assert_eq!(p, Ok(wrote), "{}", chain.name());
+        assert!(
+            wants.1 > 0,
+            "{}: the answer never waited for writability",
             chain.name()
         );
     }

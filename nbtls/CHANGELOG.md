@@ -35,6 +35,12 @@ First standalone version (previously developed as `zt` inside a lab project).
   answer at a time. An ML-DSA-87 answer (19.5 KB) could fail with `ENOBUFS` when it met a full socket, an
   answer under an SLH-DSA CA always did. No caller configuration. New assumption tests A17–A21
   (`pq_assumptions`) and QA13.
+- W1: `nbtls_read` returns `NBTLS_WANT_WRITE` (not `NBTLS_WANT_READ`) while the spill still holds bytes the
+  socket refuses. Before, a client whose answer to a post-handshake CertificateRequest did not fit into the
+  socket waited for readability while the server waited for the rest of the certificate: both sides hung.
+  Regression tests: `w1_read_with_held_bytes_wants_write` (model), `w1_pha_answer_peer_waits` (boundary).
+- Build: OpenSSL 3.0 / 3.1 (no TLS 1.3 brainpool NIDs before 3.2) and OpenSSL without KTLS
+  (`BIO_get_ktls_send` is `(0)`, which left a parameter unused under `-Werror`) compile again.
 - W2: the TLS 1.3 spill buffer exists only while it holds bytes, so an idle session no longer holds 40 KiB
   (idle connection pair 168 → 95 KiB). An allocation failure there fails the write with `ENOMEM`, like
   `ENOBUFS`.

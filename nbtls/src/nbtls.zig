@@ -594,6 +594,11 @@ export fn nbtls_read(p: ?*h.nbtls_session, buf: [*c]u8, len: usize, out_n: [*c]u
     }
     const st = self.classify(r, errno_v, .read);
     if (st == h.NBTLS_EOF or st == h.NBTLS_TRUNCATED) self.read_end = st;
+    // W1: bytes still in the spill (e.g. the answer to a post-handshake
+    // CertificateRequest, written inside SSL_read) wait for writability, not
+    // readability: the peer may send nothing until it has them. WANT_WRITE
+    // only right after write(2) said EAGAIN (S10).
+    if (st == h.NBTLS_WANT_READ) if (self.spill) |sp| if (sp.len > 0 and sp.flush() == .again) return h.NBTLS_WANT_WRITE;
     return st;
 }
 
