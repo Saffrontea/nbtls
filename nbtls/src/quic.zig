@@ -915,18 +915,15 @@ export fn nbtls_quic_retry_verify(version: u32, odcid: [*c]const u8, odcid_len: 
 // The exported functions must have exactly the types declared in nbtls_quic.h.
 comptime {
     for (.{
-        .{ nbtls_quic_abi_version, h.nbtls_quic_abi_version }, .{ nbtls_quic_group, h.nbtls_quic_group },     .{ nbtls_quic_new, h.nbtls_quic_new },
-        .{ nbtls_quic_free, h.nbtls_quic_free },                   .{ nbtls_quic_set_transport_params, h.nbtls_quic_set_transport_params },
-        .{ nbtls_quic_set_initial, h.nbtls_quic_set_initial },     .{ nbtls_quic_provide, h.nbtls_quic_provide },
-        .{ nbtls_quic_handshake, h.nbtls_quic_handshake },         .{ nbtls_quic_take_key, h.nbtls_quic_take_key },
-        .{ nbtls_quic_take_crypto, h.nbtls_quic_take_crypto },     .{ nbtls_quic_peer_transport_params, h.nbtls_quic_peer_transport_params },
-        .{ nbtls_quic_alert, h.nbtls_quic_alert },                 .{ nbtls_quic_last_error, h.nbtls_quic_last_error },
-        .{ nbtls_quic_seal, h.nbtls_quic_seal },                   .{ nbtls_quic_open, h.nbtls_quic_open },
-        .{ nbtls_quic_hp_mask, h.nbtls_quic_hp_mask },             .{ nbtls_quic_get_key_info, h.nbtls_quic_get_key_info },
-        .{ nbtls_quic_retire, h.nbtls_quic_retire },               .{ nbtls_quic_key_update, h.nbtls_quic_key_update },
-        .{ nbtls_quic_initial_open, h.nbtls_quic_initial_open },   .{ nbtls_quic_retry_tag, h.nbtls_quic_retry_tag },
-        .{ nbtls_quic_retry_verify, h.nbtls_quic_retry_verify },   .{ nbtls_quic_initial_seal, h.nbtls_quic_initial_seal },
-        .{ nbtls_quic_initial_open_payload, h.nbtls_quic_initial_open_payload }, .{ nbtls_quic_initial_hp_mask, h.nbtls_quic_initial_hp_mask },
+        .{ nbtls_quic_abi_version, h.nbtls_quic_abi_version },         .{ nbtls_quic_group, h.nbtls_quic_group },                                 .{ nbtls_quic_new, h.nbtls_quic_new },
+        .{ nbtls_quic_free, h.nbtls_quic_free },                       .{ nbtls_quic_set_transport_params, h.nbtls_quic_set_transport_params },   .{ nbtls_quic_set_initial, h.nbtls_quic_set_initial },
+        .{ nbtls_quic_provide, h.nbtls_quic_provide },                 .{ nbtls_quic_handshake, h.nbtls_quic_handshake },                         .{ nbtls_quic_take_key, h.nbtls_quic_take_key },
+        .{ nbtls_quic_take_crypto, h.nbtls_quic_take_crypto },         .{ nbtls_quic_peer_transport_params, h.nbtls_quic_peer_transport_params }, .{ nbtls_quic_alert, h.nbtls_quic_alert },
+        .{ nbtls_quic_last_error, h.nbtls_quic_last_error },           .{ nbtls_quic_seal, h.nbtls_quic_seal },                                   .{ nbtls_quic_open, h.nbtls_quic_open },
+        .{ nbtls_quic_hp_mask, h.nbtls_quic_hp_mask },                 .{ nbtls_quic_get_key_info, h.nbtls_quic_get_key_info },                   .{ nbtls_quic_retire, h.nbtls_quic_retire },
+        .{ nbtls_quic_key_update, h.nbtls_quic_key_update },           .{ nbtls_quic_initial_open, h.nbtls_quic_initial_open },                   .{ nbtls_quic_retry_tag, h.nbtls_quic_retry_tag },
+        .{ nbtls_quic_retry_verify, h.nbtls_quic_retry_verify },       .{ nbtls_quic_initial_seal, h.nbtls_quic_initial_seal },                   .{ nbtls_quic_initial_open_payload, h.nbtls_quic_initial_open_payload },
+        .{ nbtls_quic_initial_hp_mask, h.nbtls_quic_initial_hp_mask },
     }) |pair| {
         const Impl = @typeInfo(@TypeOf(pair[0])).@"fn";
         const Decl = @typeInfo(@TypeOf(pair[1])).@"fn";

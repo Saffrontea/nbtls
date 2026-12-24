@@ -9,12 +9,12 @@ const sys = @cImport(@cInclude("nbtls_sys.h"));
 /// such TLS groups (TLS 1.3 and TLS 1.2), with their codepoints.
 fn fromNid(nid: c_int) u16 {
     const table = [_]struct { c_int, u16 }{
-        .{ sys.NBTLS_SYS_NID_X9_62_prime256v1, 23 }, .{ sys.NBTLS_SYS_NID_secp384r1, 24 },  .{ sys.NBTLS_SYS_NID_secp521r1, 25 },
-        .{ sys.NBTLS_SYS_NID_brainpoolP256r1, 26 },  .{ sys.NBTLS_SYS_NID_brainpoolP384r1, 27 }, .{ sys.NBTLS_SYS_NID_brainpoolP512r1, 28 },
-        .{ sys.NBTLS_SYS_NID_X25519, 29 },           .{ sys.NBTLS_SYS_NID_X448, 30 },
-        .{ sys.NBTLS_SYS_NID_brainpoolP256r1tls13, 31 }, .{ sys.NBTLS_SYS_NID_brainpoolP384r1tls13, 32 }, .{ sys.NBTLS_SYS_NID_brainpoolP512r1tls13, 33 },
-        .{ sys.NBTLS_SYS_NID_ffdhe2048, 256 }, .{ sys.NBTLS_SYS_NID_ffdhe3072, 257 }, .{ sys.NBTLS_SYS_NID_ffdhe4096, 258 },
-        .{ sys.NBTLS_SYS_NID_ffdhe6144, 259 }, .{ sys.NBTLS_SYS_NID_ffdhe8192, 260 },
+        .{ sys.NBTLS_SYS_NID_X9_62_prime256v1, 23 },     .{ sys.NBTLS_SYS_NID_secp384r1, 24 },            .{ sys.NBTLS_SYS_NID_secp521r1, 25 },
+        .{ sys.NBTLS_SYS_NID_brainpoolP256r1, 26 },      .{ sys.NBTLS_SYS_NID_brainpoolP384r1, 27 },      .{ sys.NBTLS_SYS_NID_brainpoolP512r1, 28 },
+        .{ sys.NBTLS_SYS_NID_X25519, 29 },               .{ sys.NBTLS_SYS_NID_X448, 30 },                 .{ sys.NBTLS_SYS_NID_brainpoolP256r1tls13, 31 },
+        .{ sys.NBTLS_SYS_NID_brainpoolP384r1tls13, 32 }, .{ sys.NBTLS_SYS_NID_brainpoolP512r1tls13, 33 }, .{ sys.NBTLS_SYS_NID_ffdhe2048, 256 },
+        .{ sys.NBTLS_SYS_NID_ffdhe3072, 257 },           .{ sys.NBTLS_SYS_NID_ffdhe4096, 258 },           .{ sys.NBTLS_SYS_NID_ffdhe6144, 259 },
+        .{ sys.NBTLS_SYS_NID_ffdhe8192, 260 },
     };
     for (table) |e| if (e[0] == nid) return e[1];
     return 0;

@@ -734,10 +734,10 @@ export fn nbtls_last_errno(p: ?*const h.nbtls_session) c_int {
 // The exported functions must have exactly the types declared in nbtls.h.
 comptime {
     for (.{
-        .{ nbtls_abi_version, h.nbtls_abi_version }, .{ nbtls_features, h.nbtls_features }, .{ nbtls_new, h.nbtls_new },             .{ nbtls_free, h.nbtls_free },
-        .{ nbtls_handshake, h.nbtls_handshake },     .{ nbtls_read, h.nbtls_read },           .{ nbtls_write, h.nbtls_write },
-        .{ nbtls_shutdown, h.nbtls_shutdown },       .{ nbtls_ktls, h.nbtls_ktls },           .{ nbtls_last_error, h.nbtls_last_error },
-        .{ nbtls_last_errno, h.nbtls_last_errno },   .{ nbtls_group, h.nbtls_group },         .{ nbtls_group_name, h.nbtls_group_name },
+        .{ nbtls_abi_version, h.nbtls_abi_version }, .{ nbtls_features, h.nbtls_features },     .{ nbtls_new, h.nbtls_new },               .{ nbtls_free, h.nbtls_free },
+        .{ nbtls_handshake, h.nbtls_handshake },     .{ nbtls_read, h.nbtls_read },             .{ nbtls_write, h.nbtls_write },           .{ nbtls_shutdown, h.nbtls_shutdown },
+        .{ nbtls_ktls, h.nbtls_ktls },               .{ nbtls_last_error, h.nbtls_last_error }, .{ nbtls_last_errno, h.nbtls_last_errno }, .{ nbtls_group, h.nbtls_group },
+        .{ nbtls_group_name, h.nbtls_group_name },
     }) |pair| {
         const Impl = @typeInfo(@TypeOf(pair[0])).@"fn";
         const Decl = @typeInfo(@TypeOf(pair[1])).@"fn";
