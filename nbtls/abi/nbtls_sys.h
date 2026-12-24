@@ -38,7 +38,7 @@ typedef void (*nbtls_sys_msg_cb)(int write_p, int version, int content_type, con
 void nbtls_sys_ssl_set_msg_callback(nbtls_sys_ssl *s, nbtls_sys_msg_cb cb); /* SSL_set_msg_callback */
 extern const int NBTLS_SYS_SSL3_RT_HANDSHAKE, NBTLS_SYS_SSL3_MT_SERVER_HELLO;
 /* SSL_get_state: the handshake state; inside the spill wbio it names the message
- * being written (CONTRACT W2b, A20). COMP_CERT is -1 before OpenSSL 3.2 (none). */
+ * being written (CONTRACT W2b, A20). */
 int nbtls_sys_ssl_get_state(const nbtls_sys_ssl *s);
 extern const int NBTLS_SYS_TLS_ST_CW_CERT, NBTLS_SYS_TLS_ST_CW_COMP_CERT, NBTLS_SYS_TLS_ST_CW_CERT_VRFY, NBTLS_SYS_TLS_ST_CW_FINISHED;
 /* SSL_get_negotiated_group (G1): a NID, or TLSEXT_nid_unknown | the IANA codepoint, or 0 (A22).

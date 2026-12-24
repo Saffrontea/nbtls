@@ -11,6 +11,14 @@
 #include <openssl/ssl.h>
 #include "nbtls_sys.h"
 
+/* OpenSSL 3.5 (LTS) or later. 3.0-3.4 are out of upstream support, lack the
+ * post-quantum groups and certificates W2/G1 are built for, and differ in
+ * ways the tests do not cover (e.g. SSL_get_negotiated_group crashes before
+ * the handshake there): refused here rather than half supported. */
+#if OPENSSL_VERSION_NUMBER < 0x30500000L
+#error "nbtls needs OpenSSL >= 3.5"
+#endif
+
 /* OpenSSL built without KTLS (OPENSSL_NO_KTLS / non-FreeBSD, non-Linux): the
  * KTLS flags are accepted but never take effect (CONTRACT K1). */
 #ifndef SSL_OP_ENABLE_KTLS
@@ -57,11 +65,7 @@ void nbtls_sys_ssl_set_msg_callback(nbtls_sys_ssl *s, nbtls_sys_msg_cb cb) {
 int nbtls_sys_ssl_get_state(const nbtls_sys_ssl *s) { return (int)SSL_get_state((const SSL *)s); }
 const int NBTLS_SYS_TLS_ST_CW_CERT = TLS_ST_CW_CERT, NBTLS_SYS_TLS_ST_CW_CERT_VRFY = TLS_ST_CW_CERT_VRFY,
           NBTLS_SYS_TLS_ST_CW_FINISHED = TLS_ST_CW_FINISHED;
-#if OPENSSL_VERSION_NUMBER >= 0x30200000L
 const int NBTLS_SYS_TLS_ST_CW_COMP_CERT = TLS_ST_CW_COMP_CERT;
-#else
-const int NBTLS_SYS_TLS_ST_CW_COMP_CERT = -1; /* no certificate compression */
-#endif
 int nbtls_sys_ssl_negotiated_group(const nbtls_sys_ssl *s) { return (int)SSL_get_negotiated_group(S(s)); }
 const int NBTLS_SYS_TLSEXT_NID_UNKNOWN = TLSEXT_nid_unknown;
 const int NBTLS_SYS_NID_X25519 = NID_X25519,
@@ -76,16 +80,10 @@ const int NBTLS_SYS_NID_X25519 = NID_X25519,
           NBTLS_SYS_NID_ffdhe8192 = NID_ffdhe8192,
           NBTLS_SYS_NID_brainpoolP256r1 = NID_brainpoolP256r1,
           NBTLS_SYS_NID_brainpoolP384r1 = NID_brainpoolP384r1,
-          NBTLS_SYS_NID_brainpoolP512r1 = NID_brainpoolP512r1;
-#ifdef NID_brainpoolP256r1tls13
-const int NBTLS_SYS_NID_brainpoolP256r1tls13 = NID_brainpoolP256r1tls13,
+          NBTLS_SYS_NID_brainpoolP512r1 = NID_brainpoolP512r1,
+          NBTLS_SYS_NID_brainpoolP256r1tls13 = NID_brainpoolP256r1tls13,
           NBTLS_SYS_NID_brainpoolP384r1tls13 = NID_brainpoolP384r1tls13,
           NBTLS_SYS_NID_brainpoolP512r1tls13 = NID_brainpoolP512r1tls13;
-#else
-/* before OpenSSL 3.2: no TLS 1.3 brainpool groups; -1 is never a negotiated group (G1) */
-const int NBTLS_SYS_NID_brainpoolP256r1tls13 = -1, NBTLS_SYS_NID_brainpoolP384r1tls13 = -1,
-          NBTLS_SYS_NID_brainpoolP512r1tls13 = -1;
-#endif
 const int NBTLS_SYS_SSL3_RT_HANDSHAKE = SSL3_RT_HANDSHAKE, NBTLS_SYS_SSL3_MT_SERVER_HELLO = SSL3_MT_SERVER_HELLO;
 /* without KTLS, OpenSSL defines BIO_get_ktls_send(b) as (0) */
 #if defined(BIO_get_ktls_send) && defined(BIO_get_ktls_recv) && !defined(OPENSSL_NO_KTLS)

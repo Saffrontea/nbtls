@@ -39,8 +39,13 @@ First standalone version (previously developed as `zt` inside a lab project).
   socket refuses. Before, a client whose answer to a post-handshake CertificateRequest did not fit into the
   socket waited for readability while the server waited for the rest of the certificate: both sides hung.
   Regression tests: `w1_read_with_held_bytes_wants_write` (model), `w1_pha_answer_peer_waits` (boundary).
-- Build: OpenSSL 3.0 / 3.1 (no TLS 1.3 brainpool NIDs before 3.2) and OpenSSL without KTLS
-  (`BIO_get_ktls_send` is `(0)`, which left a parameter unused under `-Werror`) compile again.
+- OpenSSL ≥ 3.5 is required (a build against an older one stops with `#error`). 3.0–3.4 are out of upstream
+  support and lack what nbtls is built around (post-quantum groups and certificates); they broke in untested
+  ways: missing TLS 1.3 brainpool NIDs (build error on 3.0/3.1), and `nbtls_group` / `nbtls_quic_group`
+  before the handshake crashing in their `SSL_get_negotiated_group` (3.0.13: SIGSEGV; Ubuntu 22.04's and
+  Debian 12's 3.0 packages carry the bug).
+- Build: OpenSSL without KTLS compiles (`BIO_get_ktls_send` is `(0)` there, which left a parameter unused
+  under `-Werror`).
 - W2: the TLS 1.3 spill buffer exists only while it holds bytes, so an idle session no longer holds 40 KiB
   (idle connection pair 168 → 95 KiB). An allocation failure there fails the write with `ENOMEM`, like
   `ENOBUFS`.

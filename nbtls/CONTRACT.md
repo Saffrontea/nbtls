@@ -309,7 +309,10 @@ States: `NEW → HANDSHAKING → ESTABLISHED → {READ_CLOSED, WRITE_CLOSED} →
   and `TLSEXT_nid_unknown` (0x1000000) | the IANA codepoint for the others: every ML-KEM group (MLKEM512/768/
   1024 0x0200–0x0202, SecP256r1MLKEM768 0x11eb, X25519MLKEM768 0x11ec, SecP384r1MLKEM1024 0x11ed). Both ends
   report the same. `SSL_get0_group_name` spells some names differently from IANA ("x25519" vs rustls's
-  "X25519", "SecP256r1MLKEM768" vs "secp256r1MLKEM768"). (`a22_negotiated_group_reporting`, OpenSSL 3.5.9;
+  "X25519", "SecP256r1MLKEM768" vs "secp256r1MLKEM768"). Before the handshake (no session yet) it returns 0;
+  this needs 3.5: 3.0–3.4 read `s->session->kex_group` without checking `session` and crash there (3.0.13:
+  SIGSEGV), one reason nbtls requires OpenSSL ≥ 3.5.
+  (`a22_negotiated_group_reporting`, OpenSSL 3.5.9;
   X448MLKEM1024 and curveSM2MLKEM768 are not in this build.)
 - **A10** (open) With no write pending, `SSL_shutdown` returning −1 / `SSL_ERROR_WANT_READ` means the
   close_notify has been written to the socket. Not yet demonstrated with a blocked send path and nothing
