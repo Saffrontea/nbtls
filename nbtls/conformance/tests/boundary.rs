@@ -824,6 +824,7 @@ fn tls12_renegotiation_observe() {
 
 /// nbtls (server or client role) against a userland peer with `peer_opts`; the
 /// peer runs `f`. Returns nbtls session and the peer's join handle.
+#[cfg(target_os = "freebsd")]
 fn connect_pair<R: Send + 'static>(
     nbtls_server_role: bool,
     flags: u32,
@@ -1693,7 +1694,7 @@ fn ku_while_write_pending_probe() {
             let rd = loop {
                 let st = unsafe { nbtls_read(z.s, b.as_mut_ptr(), b.len(), &mut n) };
                 seq.push(status_name(st));
-                if st != NBTLS_WANT_WRITE {
+                if st != NBTLS_WANT_WRITE && st != NBTLS_WANT_EITHER {
                     break st;
                 }
                 // retry the pending write once, as a duplex event loop would, then read again
@@ -2166,12 +2167,12 @@ fn w2_pha_answer_with_full_socket() {
     }
 }
 
-/// W1 / S10 (post-handshake auth, a peer that waits for the answer): as above,
-/// but the peer sends only the CertificateRequest and then reads, sending
-/// nothing more until the client's certificate has arrived. The answer is
-/// written inside SSL_read and stays (partly) in the spill; `nbtls_read` must
-/// then return NBTLS_WANT_WRITE, not NBTLS_WANT_READ, or both sides wait for
-/// each other (before the fix: the read never completed). Once the
+/// W1 / S11 (post-handshake auth, a peer that waits for the answer): as above,
+/// but the peer sends only the CertificateRequest, starts to read once the
+/// client's read has met it, and sends nothing more until the client's
+/// certificate has arrived. The answer is written inside SSL_read and stays
+/// (partly) in the spill; `nbtls_read` must then also wait for writability, or
+/// both sides wait for each other. Once the
 /// certificate is in, the peer sends "x"; the client reads it, finishes its
 /// write and shuts down; the peer gets every byte.
 #[test]
@@ -2179,11 +2180,8 @@ fn w1_pha_answer_peer_waits() {
     for (l, c) in [("EC", "EC"), ("ML-DSA-87", "SLH-DSA-SHA2-256f")] {
         let chain = Chain::new(l, c);
         let (z, ps) = pha_client(&chain, 0);
-        let (go, sent) = (
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-        );
-        let (go2, sent2) = (go.clone(), sent.clone());
+        let (go, sent, answered) = <(Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>)>::default();
+        let (go2, sent2, answered2) = (go.clone(), sent.clone(), answered.clone());
         let t = std::thread::spawn(move || {
             let mut sb =
                 openssl::ssl::SslContext::builder(openssl::ssl::SslMethod::tls_server()).unwrap();
@@ -2214,6 +2212,9 @@ fn w1_pha_answer_peer_waits() {
                 "send CertificateRequest"
             );
             sent2.store(true, Ordering::SeqCst);
+            while !answered2.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             // read (application data, then the answer) until the certificate
             // is in; poll the flag between reads
             st.get_ref()
@@ -2253,34 +2254,66 @@ fn w1_pha_answer_peer_waits() {
             std::thread::sleep(Duration::from_millis(1));
         }
         let (mut b, mut n) = ([0u8; 16], 0usize);
-        let mut wants = (0usize, 0usize);
-        let st = z.drive(|| {
-            let st = unsafe { nbtls_read(z.s, b.as_mut_ptr(), b.len(), &mut n) };
-            match st {
-                NBTLS_WANT_READ => wants.0 += 1,
-                NBTLS_WANT_WRITE => wants.1 += 1,
-                _ => {}
-            }
-            st
-        });
+        let mut read = || unsafe { nbtls_read(z.s, b.as_mut_ptr(), b.len(), &mut n) };
+        // the request is in our socket; the peer does not read yet, so nothing drains
+        let first = read();
+        answered.store(true, Ordering::SeqCst); // before any assertion: the peer waits for it
+        let st = z.drive(&mut read);
         assert_eq!(st, NBTLS_OK, "{}: {}", chain.name(), z.last_error());
         assert_eq!(&b[..n], b"x");
         wrote += finish_pha_client(&z, &data);
         drop(z);
         let p = t.join().unwrap();
-        println!(
-            "W1 PHA peer waits {:<28}: filled {wrote} B, read WANT_READ x{} WANT_WRITE x{} | peer {p:?}",
-            chain.name(),
-            wants.0,
-            wants.1
-        );
         assert_eq!(p, Ok(wrote), "{}", chain.name());
-        assert!(
-            wants.1 > 0,
-            "{}: the answer never waited for writability",
+        assert_eq!(
+            status_name(first),
+            "WANT_EITHER",
+            "{}: with the answer held",
             chain.name()
         );
     }
+}
+
+/// S11 (the opposite peer): our write is blocked, and the peer reads only after
+/// we have read what it sends. The socket never becomes writable meanwhile, so
+/// `nbtls_read`, called before the data arrived, must also wait for readability.
+#[test]
+fn s11_read_while_write_blocked() {
+    let (z, ps) = pha_client(&Chain::new("EC", "EC"), 0);
+    let t = std::thread::spawn(move || {
+        let mut sb =
+            openssl::ssl::SslContext::builder(openssl::ssl::SslMethod::tls_server()).unwrap();
+        Chain::new("EC", "EC").install(&mut sb);
+        let mut st = SslStream::new(Ssl::new(&sb.build()).unwrap(), ps).unwrap();
+        st.accept().expect("peer handshake");
+        st
+    });
+    assert_eq!(z.handshake(), NBTLS_OK, "{}", z.last_error());
+    let mut peer = t.join().unwrap();
+    let data = vec![7u8; PHA_LEN];
+    let mut wrote = fill_path(&z, &data);
+    let (mut b, mut n) = ([0u8; 16], 0usize);
+    let mut read = || unsafe { nbtls_read(z.s, b.as_mut_ptr(), b.len(), &mut n) };
+    let first = read();
+    let mut sent = false;
+    let st = z.drive(|| {
+        if !sent {
+            sent = true;
+            peer.write_all(b"x").unwrap(); // after the read that found nothing
+            return first; // wait for exactly what that read asked for
+        }
+        read()
+    });
+    assert_eq!(st, NBTLS_OK, "{}", z.last_error());
+    assert_eq!(&b[..n], b"x");
+    assert_eq!(status_name(first), "WANT_EITHER");
+    let t = std::thread::spawn(move || {
+        let mut all = Vec::new();
+        peer.read_to_end(&mut all).map(|_| all.len()).unwrap()
+    });
+    wrote += finish_pha_client(&z, &data);
+    drop(z);
+    assert_eq!(t.join().unwrap(), wrote);
 }
 
 /// Probe (W1/W2, caller's record cutting): nbtls server whose SSL has a small

@@ -11,6 +11,7 @@ pub struct nbtls_session {
 pub const NBTLS_OK: c_int = 0;
 pub const NBTLS_WANT_READ: c_int = 1;
 pub const NBTLS_WANT_WRITE: c_int = 2;
+pub const NBTLS_WANT_EITHER: c_int = 7;
 pub const NBTLS_EOF: c_int = 3;
 pub const NBTLS_TRUNCATED: c_int = 4;
 pub const NBTLS_ERROR: c_int = 5;

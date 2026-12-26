@@ -4,7 +4,7 @@
 
 You configure TLS with OpenSSL as usual (certificates, verification, SNI, ALPN) and hand nbtls an `SSL *`
 and a non-blocking socket. nbtls drives the handshake, reads, writes and shutdown, classifies every outcome
-into a small, documented status set, and tells you when to wait for readability or writability — it never
+into a small, documented status set, and tells you when to wait for readability, writability or either — it never
 waits itself. Because OpenSSL works directly on the socket (socket BIO), it can hand the record layer to the
 kernel: **FreeBSD kernel TLS (KTLS)**.
 

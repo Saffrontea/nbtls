@@ -1105,13 +1105,13 @@ extern "C" fn answer_inside_read() {
     assert_eq!(wr(74, fin), 1);
 }
 
-/// W1 / S10: an `nbtls_read` whose SSL_read leaves bytes in the spill (here
+/// W1 / S11: an `nbtls_read` whose SSL_read leaves bytes in the spill (here
 /// the answer to a post-handshake CertificateRequest, written inside it, A17)
-/// returns NBTLS_WANT_WRITE while the socket refuses them, not NBTLS_WANT_READ:
-/// the peer waits for the answer and sends nothing, so a caller waiting for
-/// readability would wait forever. Once they are out, WANT_READ again.
+/// returns NBTLS_WANT_EITHER while the socket refuses them: the peer may
+/// wait for the answer and send nothing, or send and read nothing until we have
+/// read; a caller waiting for one direction would wait forever. Once they are out, WANT_READ again.
 #[test]
-fn w1_read_with_held_bytes_wants_write() {
+fn w1_read_with_held_bytes_wants_either() {
     let want_read = || unsafe {
         nbtls_model_push(K_READ, 0, 0, NBTLS_SYS_SSL_ERROR_WANT_READ, 0, 0, 0);
     };
@@ -1126,16 +1126,16 @@ fn w1_read_with_held_bytes_wants_write() {
         nbtls_model_set_fd_room(0);
         nbtls_model_set_reenter(Some(answer_inside_read));
         want_read();
-        assert_eq!(read(&z), NBTLS_WANT_WRITE, "answer held");
+        assert_eq!(read(&z), NBTLS_WANT_EITHER, "answer held");
         // still full: the retry tries again (one write(2), EAGAIN)
         want_read();
         let out = nbtls_model_fd_out();
-        assert_eq!(read(&z), NBTLS_WANT_WRITE, "still held");
+        assert_eq!(read(&z), NBTLS_WANT_EITHER, "still held");
         assert_eq!(nbtls_model_fd_out(), out);
         // part of it goes out, the rest is still refused
         nbtls_model_set_fd_room(10_000);
         want_read();
-        assert_eq!(read(&z), NBTLS_WANT_WRITE, "partly out");
+        assert_eq!(read(&z), NBTLS_WANT_EITHER, "partly out");
         // all of it goes out
         nbtls_model_set_fd_room(usize::MAX);
         want_read();

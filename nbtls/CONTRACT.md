@@ -72,7 +72,8 @@ States: `NEW → HANDSHAKING → ESTABLISHED → {READ_CLOSED, WRITE_CLOSED} →
   and never data. Writing remains possible after `NBTLS_EOF` (half-close) unless OpenSSL reports otherwise.
 - **S5** `NBTLS_WANT_READ` / `NBTLS_WANT_WRITE` cause no state change visible to the caller; the retried call
   continues the same operation. Either may be returned by any I/O call (e.g. `NBTLS_WANT_WRITE` from
-  `nbtls_read` during a key update).
+  `nbtls_read` during a key update). `NBTLS_WANT_EITHER` (only from `nbtls_read`, W1) is the same for both
+  directions at once: retry when the fd is readable **or** writable, whichever comes first.
 - **S6** `nbtls_write` with `len == 0` returns `NBTLS_OK`, `*out_n = 0`, no I/O. With `len > 0`, `NBTLS_OK` means
   `1 <= *out_n <= min(len, C)` bytes were accepted; they will be sent in order and exactly once.
   C = 16 KiB for a session with the spill wbio (W1), else 64 KiB: nbtls hands at most C to one
@@ -97,11 +98,13 @@ States: `NEW → HANDSHAKING → ESTABLISHED → {READ_CLOSED, WRITE_CLOSED} →
 - **S9** Every I/O call terminates (no internal loop without progress); with a peer that keeps
   making progress, a retried operation completes. A retried `nbtls_write` completes once at most C (S6)
   (plus TLS overhead) has left the socket, however large `len` is.
-- **S10** (edge-trigger safety) `NBTLS_WANT_READ` / `NBTLS_WANT_WRITE` are returned only after the underlying
-  socket operation reported `EAGAIN` (via OpenSSL's socket BIO, A11, or nbtls's own `write(2)` of the
-  spill, W1). So a caller that waits for a *new*
+- **S10** (edge-trigger safety) `NBTLS_WANT_*` are returned only after the underlying socket operation
+  (`NBTLS_WANT_EITHER`: both, the read and the write) reported `EAGAIN` (via OpenSSL's socket BIO, A11, or
+  nbtls's own `write(2)` of the spill, W1). So a caller that waits for a *new*
   readiness edge (kqueue `EV_CLEAR`, tokio/mio) after `NBTLS_WANT_*` cannot wait forever on data that is
   already in the socket buffer. Exception: `SSL_shutdown`'s WANT_READ is not surfaced (S8, A10).
+- **S11** (liveness) `NBTLS_WANT_*` names every readiness event that lets the call make progress. If two can, naming
+  one would leave the caller asleep when only the other comes, and which one comes is the peer's choice.
 
 ## Write path (TLS 1.3)
 
@@ -117,8 +120,9 @@ States: `NEW → HANDSHAKING → ESTABLISHED → {READ_CLOSED, WRITE_CLOSED} →
   - `nbtls_read` first writes the spill as far as the socket takes it (errors show on the next write).
     If OpenSSL then asks for more input while bytes are still held (e.g. the answer to a post-handshake
     CertificateRequest, written inside `SSL_read`), `nbtls_read` writes the spill once more and, if that
-    write says `EAGAIN`, returns `NBTLS_WANT_WRITE` instead of `NBTLS_WANT_READ` (S5, S10): the peer may
-    send nothing until it has those bytes, so waiting for readability could block both sides forever.
+    write says `EAGAIN`, returns `NBTLS_WANT_EITHER` (S10, S11). `NBTLS_WANT_READ` would hang with a peer that
+    sends nothing until it has those bytes, `NBTLS_WANT_WRITE` with a peer that reads nothing until its own
+    data has been read (any duplex protocol; the held bytes are then usually a blocked `nbtls_write`'s).
   - `nbtls_shutdown`: close_notify goes into the spill; `NBTLS_WANT_WRITE` until the spill is empty.
   - Allocation failure when installing it: `nbtls_handshake` returns `NBTLS_ERROR` (session FAILED).
   TLS 1.2 sessions and KTLS-TX sessions keep the socket BIO. (TLS 1.2 renegotiation while a write is

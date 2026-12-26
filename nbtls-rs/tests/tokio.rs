@@ -168,3 +168,129 @@ async fn o3_new_buffer_after_pending() {
     eprintln!("o3: {pendings} Pending results while offering changing buffers");
     assert!(pendings > 0, "never blocked: test did not exercise O3");
 }
+
+/// Counts its wakes; one per direction of a split stream stands for its task.
+#[derive(Default)]
+struct Woken(std::sync::atomic::AtomicUsize);
+impl std::task::Wake for Woken {
+    fn wake(self: std::sync::Arc<Self>) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+impl Woken {
+    /// Woken since the last call? Waits up to 5 s for it.
+    async fn wait(&self) -> bool {
+        for _ in 0..500 {
+            if self.0.swap(0, std::sync::atomic::Ordering::SeqCst) > 0 {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        false
+    }
+}
+
+type Stream = nbtls::TlsStream<tokio::net::TcpStream>;
+
+/// A connection whose path from us to the peer is full, the peer not reading.
+/// `writer` is registered for the blocked write. Returns the bytes accepted.
+async fn write_blocked(
+    writer: &std::sync::Arc<Woken>,
+) -> (Stream, SslStream<std::net::TcpStream>, usize) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let peer = std::thread::spawn(move || client(port));
+    let (tcp, _) = l.accept().await.unwrap();
+    let mut t = nbtls::TlsStream::accept(server_ssl(), tcp, nbtls::Ktls::Off)
+        .await
+        .unwrap();
+    let peer = peer.join().unwrap();
+    let waker = writer.clone().into();
+    let mut cx = std::task::Context::from_waker(&waker);
+    let (data, mut accepted) = (vec![7u8; 16384], 0);
+    // full: Pending, and not writable again for 300 ms (the kernel may still move bytes)
+    let mut quiet = 0;
+    while quiet < 30 {
+        match Pin::new(&mut t).poll_write(&mut cx, &data) {
+            Poll::Ready(r) => {
+                accepted += r.unwrap();
+                quiet = 0;
+            }
+            Poll::Pending => {
+                quiet += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+        assert!(accepted < 64 << 20, "never blocked");
+    }
+    writer.0.store(0, std::sync::atomic::Ordering::SeqCst);
+    (t, peer, accepted)
+}
+
+fn poll_read1(t: &mut Stream, w: &std::sync::Arc<Woken>) -> Poll<u8> {
+    let waker = w.clone().into();
+    let mut b = [0u8; 1];
+    let mut buf = tokio::io::ReadBuf::new(&mut b);
+    let r = tokio::io::AsyncRead::poll_read(
+        Pin::new(t),
+        &mut std::task::Context::from_waker(&waker),
+        &mut buf,
+    );
+    r.map(|r| {
+        r.unwrap();
+        assert_eq!(buf.filled().len(), 1);
+        buf.filled()[0]
+    })
+}
+
+/// W1 / S11: our write is blocked and the peer reads only after we have read
+/// what it sends. The pending read must wake for the data although the socket
+/// never becomes writable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s11_read_wakes_for_data_while_a_write_is_blocked() {
+    let (writer, reader) = <(std::sync::Arc<Woken>, std::sync::Arc<Woken>)>::default();
+    let (mut t, mut peer, accepted) = write_blocked(&writer).await;
+    assert!(poll_read1(&mut t, &reader).is_pending());
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let woken = reader.0.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(woken, 0, "woken although nothing happened (a spin)");
+    peer.write_all(b"x").unwrap();
+    loop {
+        assert!(
+            reader.wait().await,
+            "data is in the socket, the reader sleeps"
+        );
+        if let Poll::Ready(b) = poll_read1(&mut t, &reader) {
+            assert_eq!(b, b'x');
+            break;
+        }
+    }
+    let p = std::thread::spawn(move || {
+        let mut all = Vec::new();
+        peer.read_to_end(&mut all).unwrap();
+        all.len()
+    });
+    t.shutdown().await.unwrap();
+    assert_eq!(p.join().unwrap(), accepted);
+}
+
+/// A reader and a writer in different tasks (tokio::io::split): tokio keeps one
+/// waker per direction, and the blocked read waits for writability too (W1).
+/// It must not take the writer's wakeup away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn split_reader_leaves_the_writer_its_wakeup() {
+    let (writer, reader) = <(std::sync::Arc<Woken>, std::sync::Arc<Woken>)>::default();
+    let (mut t, mut peer, accepted) = write_blocked(&writer).await;
+    assert!(poll_read1(&mut t, &reader).is_pending()); // after the writer
+    let p = std::thread::spawn(move || {
+        let mut all = Vec::new();
+        peer.read_to_end(&mut all).unwrap(); // the peer drains: writable
+        all.len()
+    });
+    assert!(
+        writer.wait().await,
+        "the socket drained, the writer was not woken"
+    );
+    t.shutdown().await.unwrap();
+    assert_eq!(p.join().unwrap(), accepted);
+}

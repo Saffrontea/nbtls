@@ -25,11 +25,15 @@
 
 /* Wait for what nbtls asked for. */
 static int wait_for(int fd, nbtls_status st) {
-    struct pollfd p = {.fd = fd, .events = (st == NBTLS_WANT_READ) ? POLLIN : POLLOUT};
+    struct pollfd p = {.fd = fd, .events = 0};
+    if (st != NBTLS_WANT_WRITE)
+        p.events |= POLLIN; /* WANT_READ, WANT_EITHER */
+    if (st != NBTLS_WANT_READ)
+        p.events |= POLLOUT; /* WANT_WRITE, WANT_EITHER */
     return poll(&p, 1, 10000) > 0 ? 0 : -1;
 }
 
-static int is_want(nbtls_status st) { return st == NBTLS_WANT_READ || st == NBTLS_WANT_WRITE; }
+static int is_want(nbtls_status st) { return st == NBTLS_WANT_READ || st == NBTLS_WANT_WRITE || st == NBTLS_WANT_EITHER; }
 
 static int tcp_connect(const char *host) {
     struct addrinfo hints = {.ai_socktype = SOCK_STREAM}, *res, *ai;

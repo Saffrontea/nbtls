@@ -15,7 +15,7 @@
  * Division of labour: the caller configures the SSL_CTX / SSL (certificates,
  * verification, ALPN, SNI) with OpenSSL; nbtls owns the I/O on one connection:
  * handshake, read, write, shutdown, error classification, KTLS reporting.
- * nbtls performs no waiting: it reports what it needs (WANT_READ / WANT_WRITE)
+ * nbtls performs no waiting: it reports what it needs (WANT_READ / WANT_WRITE / WANT_EITHER)
  * and the caller waits for socket readiness and retries.
  */
 #ifndef NBTLS_H
@@ -47,6 +47,7 @@ typedef enum nbtls_status {
     NBTLS_TRUNCATED = 4,   /* transport closed without close_notify [E2] */
     NBTLS_ERROR = 5,       /* fatal; only nbtls_last_error / introspection / nbtls_free remain useful [S3] */
     NBTLS_MISUSE = 6,      /* caller broke the contract (e.g. read before handshake); no I/O done [S2] */
+    NBTLS_WANT_EITHER = 7, /* nbtls_read only: retry once the fd is readable or writable, whichever comes first [S5][W1] */
 } nbtls_status;
 
 typedef enum nbtls_role {

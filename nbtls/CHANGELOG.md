@@ -35,10 +35,16 @@ First standalone version (previously developed as `zt` inside a lab project).
   answer at a time. An ML-DSA-87 answer (19.5 KB) could fail with `ENOBUFS` when it met a full socket, an
   answer under an SLH-DSA CA always did. No caller configuration. New assumption tests A17–A21
   (`pq_assumptions`) and QA13.
-- W1: `nbtls_read` returns `NBTLS_WANT_WRITE` (not `NBTLS_WANT_READ`) while the spill still holds bytes the
-  socket refuses. Before, a client whose answer to a post-handshake CertificateRequest did not fit into the
-  socket waited for readability while the server waited for the rest of the certificate: both sides hung.
-  Regression tests: `w1_read_with_held_bytes_wants_write` (model), `w1_pha_answer_peer_waits` (boundary).
+- W1, S11: new status `NBTLS_WANT_EITHER` (7): `nbtls_read` returns it while the spill still holds bytes the
+  socket refuses; wait for readable or writable, whichever comes first. `NBTLS_WANT_READ` hung a client whose
+  answer to a post-handshake CertificateRequest did not fit into the socket (the server waited for the rest of
+  the certificate); `NBTLS_WANT_WRITE`, returned for a while, hung any reader whose own write was blocked by a
+  peer that reads only after its data has been read. Callers must handle the new status.
+  Regression tests: `w1_read_with_held_bytes_wants_either` (model), `w1_pha_answer_peer_waits`,
+  `s11_read_while_write_blocked` (boundary), both peers under poll and kqueue.
+- nbtls-rs: `Want::Either`. `TlsStream` wakes both the reading and the writing task when a direction both wait
+  for becomes ready: tokio keeps one waker per direction, so with `tokio::io::split` in two tasks a blocked read
+  took the writer's wakeup away.
 - OpenSSL ≥ 3.5 is required (a build against an older one stops with `#error`). 3.0–3.4 are out of upstream
   support and lack what nbtls is built around (post-quantum groups and certificates); they broke in untested
   ways: missing TLS 1.3 brainpool NIDs (build error on 3.0/3.1), and `nbtls_group` / `nbtls_quic_group`

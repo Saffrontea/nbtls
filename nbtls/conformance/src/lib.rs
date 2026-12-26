@@ -20,6 +20,7 @@ pub mod sys {
     pub const NBTLS_OK: c_int = 0;
     pub const NBTLS_WANT_READ: c_int = 1;
     pub const NBTLS_WANT_WRITE: c_int = 2;
+    pub const NBTLS_WANT_EITHER: c_int = 7;
     pub const NBTLS_EOF: c_int = 3;
     pub const NBTLS_TRUNCATED: c_int = 4;
     pub const NBTLS_ERROR: c_int = 5;
@@ -67,6 +68,7 @@ pub fn status_name(s: libc::c_int) -> &'static str {
         sys::NBTLS_OK => "OK",
         sys::NBTLS_WANT_READ => "WANT_READ",
         sys::NBTLS_WANT_WRITE => "WANT_WRITE",
+        sys::NBTLS_WANT_EITHER => "WANT_EITHER",
         sys::NBTLS_EOF => "EOF",
         sys::NBTLS_TRUNCATED => "TRUNCATED",
         sys::NBTLS_ERROR => "ERROR",
@@ -130,15 +132,19 @@ impl Waiter {
         }
     }
 
-    /// Block until `fd` is ready for `st` (NBTLS_WANT_READ / NBTLS_WANT_WRITE) or `left` passes.
+    /// Block until `fd` is ready for `st` (NBTLS_WANT_*) or `left` passes.
     fn wait(&mut self, fd: RawFd, st: libc::c_int, left: Duration) {
+        let want_read = st != sys::NBTLS_WANT_WRITE;
+        let want_write = st != sys::NBTLS_WANT_READ;
         match &mut self.kind {
             Kind::Poll => {
-                let events = if st == sys::NBTLS_WANT_READ {
-                    libc::POLLIN
-                } else {
-                    libc::POLLOUT
-                };
+                let mut events = 0;
+                if want_read {
+                    events |= libc::POLLIN;
+                }
+                if want_write {
+                    events |= libc::POLLOUT;
+                }
                 let mut p = libc::pollfd {
                     fd,
                     events,
@@ -180,18 +186,17 @@ impl Waiter {
                     assert_eq!(r, 0, "kevent register: {}", std::io::Error::last_os_error());
                     *registered = Some(fd);
                 }
-                // nbtls just said EAGAIN in this direction: forget that readiness.
-                let want_read = st == sys::NBTLS_WANT_READ;
+                // nbtls just said EAGAIN there: forget that readiness.
                 if want_read {
                     *read_ready = false;
-                } else {
+                }
+                if want_write {
                     *write_ready = false;
                 }
                 let deadline = Instant::now() + left;
                 let mut first = true;
                 loop {
-                    let ready = if want_read { *read_ready } else { *write_ready };
-                    if ready {
+                    if (want_read && *read_ready) || (want_write && *write_ready) {
                         return;
                     }
                     // first pass: collect edges already queued; then block
@@ -243,7 +248,13 @@ pub fn drive_with(
     let start = Instant::now();
     loop {
         let st = f();
-        if st != sys::NBTLS_WANT_READ && st != sys::NBTLS_WANT_WRITE {
+        if ![
+            sys::NBTLS_WANT_READ,
+            sys::NBTLS_WANT_WRITE,
+            sys::NBTLS_WANT_EITHER,
+        ]
+        .contains(&st)
+        {
             return st;
         }
         let left = limit.checked_sub(start.elapsed()).unwrap_or_else(|| {

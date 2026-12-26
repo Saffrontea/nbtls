@@ -21,7 +21,8 @@ use std::io;
 use std::marker::PhantomData;
 use std::os::fd::AsRawFd;
 use std::pin::Pin;
-use std::task::{ready, Context, Poll};
+use std::sync::{Arc, Mutex};
+use std::task::{ready, Context, Poll, Wake, Waker};
 
 use foreign_types::ForeignType;
 use openssl::ssl::{Ssl, SslRef};
@@ -37,6 +38,7 @@ mod sys {
     pub const NBTLS_OK: c_int = 0;
     pub const NBTLS_WANT_READ: c_int = 1;
     pub const NBTLS_WANT_WRITE: c_int = 2;
+    pub const NBTLS_WANT_EITHER: c_int = 7;
     pub const NBTLS_EOF: c_int = 3;
     pub const NBTLS_TRUNCATED: c_int = 4;
     pub const NBTLS_ERROR: c_int = 5;
@@ -120,6 +122,8 @@ pub enum Role {
 pub enum Want {
     Read,
     Write,
+    /// Only from `read`: retry once the fd is readable or writable, whichever comes first (CONTRACT W1, S11).
+    Either,
 }
 
 #[derive(Debug)]
@@ -269,6 +273,7 @@ impl Core {
             sys::NBTLS_OK => Ok(Ok(ok)),
             sys::NBTLS_WANT_READ => Ok(Err(Want::Read)),
             sys::NBTLS_WANT_WRITE => Ok(Err(Want::Write)),
+            sys::NBTLS_WANT_EITHER => Ok(Err(Want::Either)),
             sys::NBTLS_EOF => Err(Error::Eof),
             sys::NBTLS_TRUNCATED => Err(Error::Truncated {
                 errno: self.last_errno(),
@@ -382,6 +387,42 @@ pub struct TlsStream<T: BorrowMut<TcpStream>> {
     /// O3: bytes nbtls has started to write (after WANT_*), retried verbatim.
     pending: Vec<u8>,
     shutdown_done: bool,
+    readable: Arc<Waiting>,
+    writable: Arc<Waiting>,
+}
+
+/// Which half of the stream waits: with `tokio::io::split` they may be two tasks.
+#[derive(Clone, Copy)]
+enum Half {
+    Read,
+    Write,
+}
+
+/// The tasks waiting for one readiness direction of the socket. tokio keeps one
+/// waker per direction (the last one polled), but a read may wait for
+/// writability too (W1) and must not displace the writer: tokio gets this one,
+/// which wakes both.
+#[derive(Default)]
+struct Waiting(Mutex<[Option<Waker>; 2]>);
+
+impl Waiting {
+    /// Register `cx`'s task as `half`; `poll` polls tokio with the waker for both.
+    fn poll<R>(
+        self: &Arc<Self>,
+        half: Half,
+        cx: &mut Context<'_>,
+        poll: impl FnOnce(&mut Context<'_>) -> Poll<R>,
+    ) -> Poll<R> {
+        self.0.lock().unwrap()[half as usize] = Some(cx.waker().clone());
+        poll(&mut Context::from_waker(&Waker::from(self.clone())))
+    }
+}
+
+impl Wake for Waiting {
+    fn wake(self: Arc<Self>) {
+        let waiting = std::mem::take(&mut *self.0.lock().unwrap());
+        waiting.into_iter().flatten().for_each(Waker::wake);
+    }
 }
 
 /// Owner of the tokio socket, seen as a raw fd by [`Session`].
@@ -398,20 +439,22 @@ impl<T: BorrowMut<TcpStream>> TlsStream<T> {
             s: Session::new(ssl, Fd(tcp), role, ktls)?,
             pending: Vec::new(),
             shutdown_done: false,
+            readable: Arc::default(),
+            writable: Arc::default(),
         })
     }
 
     /// Server-side handshake.
     pub async fn accept(ssl: Ssl, tcp: T, ktls: Ktls) -> Result<Self, Error> {
         let mut t = Self::new(ssl, tcp, Role::Server, ktls)?;
-        std::future::poll_fn(|cx| t.poll_step(cx, |s| s.handshake())).await?;
+        std::future::poll_fn(|cx| t.poll_step(Half::Read, cx, |s| s.handshake())).await?;
         Ok(t)
     }
 
     /// Client-side handshake.
     pub async fn connect(ssl: Ssl, tcp: T, ktls: Ktls) -> Result<Self, Error> {
         let mut t = Self::new(ssl, tcp, Role::Client, ktls)?;
-        std::future::poll_fn(|cx| t.poll_step(cx, |s| s.handshake())).await?;
+        std::future::poll_fn(|cx| t.poll_step(Half::Read, cx, |s| s.handshake())).await?;
         Ok(t)
     }
 
@@ -444,6 +487,7 @@ impl<T: BorrowMut<TcpStream>> TlsStream<T> {
     /// already in the socket (seen: a handshake and echoes that never finished).
     fn poll_step<R>(
         &mut self,
+        half: Half,
         cx: &mut Context<'_>,
         mut op: impl FnMut(&mut Core) -> Step<R>,
     ) -> Poll<Result<R, Error>> {
@@ -454,29 +498,40 @@ impl<T: BorrowMut<TcpStream>> TlsStream<T> {
             Err(w) => w,
         };
         loop {
-            let interest = match want {
-                Want::Read => Interest::READABLE,
-                Want::Write => Interest::WRITABLE,
+            // one direction at a time: try_io with both never runs the call
+            // (tokio's Interest::mask is empty for a combination)
+            let interests: &[Interest] = match want {
+                Want::Read => &[Interest::READABLE],
+                Want::Write => &[Interest::WRITABLE],
+                Want::Either => &[Interest::READABLE, Interest::WRITABLE],
             };
             let mut got = None;
-            // Err(WouldBlock): readiness not set, or set and now cleared because the
-            // call wanted this direction again (S10: nbtls saw EAGAIN).
-            let _ = tcp.try_io(interest, || match op(core) {
-                Ok(Err(w)) if w == want => Err(io::ErrorKind::WouldBlock.into()),
-                other => {
-                    got = Some(other);
-                    Ok(())
+            for &interest in interests {
+                // Err(WouldBlock): readiness not set, or set and now cleared because the
+                // call wanted the same again (S10: nbtls saw EAGAIN).
+                let _ = tcp.try_io(interest, || match op(core) {
+                    Ok(Err(w)) if w == want => Err(io::ErrorKind::WouldBlock.into()),
+                    other => {
+                        got = Some(other);
+                        Ok(())
+                    }
+                });
+                if got.is_some() {
+                    break;
                 }
-            });
+            }
             match got {
                 Some(Ok(Ok(v))) => return Poll::Ready(Ok(v)),
-                Some(Ok(Err(w))) => want = w, // the other direction now
+                Some(Ok(Err(w))) => want = w, // something else now
                 Some(Err(e)) => return Poll::Ready(Err(e)),
                 None => {
-                    let ready = match want {
-                        Want::Read => tcp.poll_read_ready(cx),
-                        Want::Write => tcp.poll_write_ready(cx),
-                    };
+                    let mut ready = Poll::Pending;
+                    if want != Want::Write {
+                        ready = self.readable.poll(half, cx, |cx| tcp.poll_read_ready(cx));
+                    }
+                    if want != Want::Read && ready.is_pending() {
+                        ready = self.writable.poll(half, cx, |cx| tcp.poll_write_ready(cx));
+                    }
                     if let Err(e) = ready!(ready) {
                         return Poll::Ready(Err(Error::Fatal {
                             errno: e.raw_os_error().unwrap_or(0),
@@ -492,7 +547,7 @@ impl<T: BorrowMut<TcpStream>> TlsStream<T> {
     fn poll_pending(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
         while !self.pending.is_empty() {
             let mut pending = std::mem::take(&mut self.pending);
-            let r = self.poll_step(cx, |s| s.write(&pending));
+            let r = self.poll_step(Half::Write, cx, |s| s.write(&pending));
             match r {
                 Poll::Ready(Ok(n)) => {
                     pending.drain(..n);
@@ -519,7 +574,7 @@ impl<T: BorrowMut<TcpStream> + Unpin> AsyncRead for TlsStream<T> {
         if dst.is_empty() {
             return Poll::Ready(Ok(()));
         }
-        match ready!(this.poll_step(cx, |s| s.read(dst))) {
+        match ready!(this.poll_step(Half::Read, cx, |s| s.read(dst))) {
             Ok(n) => {
                 buf.advance(n);
                 Poll::Ready(Ok(()))
@@ -561,7 +616,7 @@ impl<T: BorrowMut<TcpStream> + Unpin> AsyncWrite for TlsStream<T> {
         let this = self.get_mut();
         ready!(this.poll_pending(cx)).map_err(io::Error::from)?;
         if !this.shutdown_done {
-            match ready!(this.poll_step(cx, |s| s.shutdown())) {
+            match ready!(this.poll_step(Half::Write, cx, |s| s.shutdown())) {
                 Ok(()) | Err(Error::Truncated { .. }) | Err(Error::Eof) => {
                     this.shutdown_done = true
                 }
