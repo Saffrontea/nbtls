@@ -6,6 +6,7 @@
 //! NBTLS_LOAD_CHURN (sequential connections), NBTLS_LOAD_ECHO_PAR (echoes in
 //! flight). Every test checks its plan against the host's mbuf limits first and
 //! exits if the kernel's mbuf zones pass half full (tests/guard).
+#![cfg(target_os = "freebsd")] // the guard reads FreeBSD's mbuf zones
 mod guard;
 
 use std::sync::atomic::{AtomicUsize, Ordering};

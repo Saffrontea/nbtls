@@ -348,7 +348,7 @@ fn qk6_initial_open_fuzz() {
 /// length, never OK, never a write, bounds respected (ReleaseSafe).
 #[test]
 fn qk6_retry_verify_fuzz() {
-    let mut rng = Rng(0x7265_7472_79u64);
+    let mut rng = Rng(0x72_6574_7279_u64);
     for _ in 0..20_000 {
         let pkt = rng.some(200);
         let odcid = rng.some(24);

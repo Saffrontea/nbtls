@@ -5,6 +5,7 @@
 //! Knobs: NBTLS_LOAD_BYTES (bulk), NBTLS_LOAD_CONNS (concurrent connections).
 //! Every test checks its plan against the host's mbuf limits first and exits if
 //! the kernel's mbuf zones pass half full (tests/guard).
+#![cfg(target_os = "freebsd")] // the guard reads FreeBSD's mbuf zones
 mod guard;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;

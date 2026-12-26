@@ -230,9 +230,9 @@ impl Side {
     }
 
     fn err(&self) -> String {
-        let mut b = [0 as c_char; 256];
-        let n = unsafe { nbtls_quic_last_error(self.q, b.as_mut_ptr(), b.len()) };
-        String::from_utf8_lossy(&b[..n].iter().map(|&c| c as u8).collect::<Vec<_>>()).into_owned()
+        let mut b = [0u8; 256]; // c_char is i8 or u8, by platform
+        let n = unsafe { nbtls_quic_last_error(self.q, b.as_mut_ptr().cast(), b.len()) };
+        String::from_utf8_lossy(&b[..n]).into_owned()
     }
 
     /// Pull keys, then CRYPTO bytes (QS2), into `out`.

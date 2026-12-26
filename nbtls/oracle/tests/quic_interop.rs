@@ -527,9 +527,9 @@ impl NbEnd {
     }
 
     fn err(&self) -> String {
-        let mut b = [0 as c_char; 256];
-        let n = unsafe { nbtls_quic_last_error(self.q, b.as_mut_ptr(), b.len()) };
-        String::from_utf8_lossy(&b[..n].iter().map(|&c| c as u8).collect::<Vec<_>>()).into_owned()
+        let mut b = [0u8; 256]; // c_char is i8 or u8, by platform
+        let n = unsafe { nbtls_quic_last_error(self.q, b.as_mut_ptr().cast(), b.len()) };
+        String::from_utf8_lossy(&b[..n]).into_owned()
     }
 
     /// Open what can be opened (in order), provide it, drive, then send what
@@ -918,7 +918,7 @@ fn initial_packet(p: &dyn Prot, dcid: &[u8], pn: u32, crypto: &[u8]) -> Vec<u8> 
         payload.resize(1200 - fixed, 0); // PADDING
     }
     varint((4 + payload.len() + 16) as u64, &mut hdr);
-    assert_eq!(hdr.len() + 4 + payload.len() + 16 >= 1200, true);
+    assert!(hdr.len() + 4 + payload.len() + 16 >= 1200);
     let pn_off = hdr.len();
     hdr.extend_from_slice(&pn.to_be_bytes());
     p.seal(pn as u64, &hdr, &mut payload);
